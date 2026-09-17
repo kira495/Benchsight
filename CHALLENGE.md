@@ -6,13 +6,14 @@
 > **Submission platform:** <https://www.codabench.org/competitions/17828/>  
 > **Public training data:** <https://huggingface.co/datasets/aims-foundations/measurement-db>  
 > **Organizer contact:** `aimslab@cs.stanford.edu`  
-> **Submission deadline:** **20 November 2026, 23:59 Anywhere on Earth (AoE)**  
-> **Status:** **FROZEN reference snapshot**  
-> **Frozen:** 15 September 2026  
-> **Official competition page verified:** 14 September 2026  
+> **Submission deadline:** **30 October 2026, 23:59 Anywhere on Earth (AoE)**
+> **Competition session:** **11 December 2026, 08:00–10:15 Sydney time, in person**
+> **Status:** **UPDATED live-rule reference**
+> **Updated:** 17 September 2026
+> **Official competition page verified:** 17 September 2026
 > **Supplied starter kit and dataset snapshot verified:** 15 September 2026
 
-This file is the project's frozen competition brief. Future agents should read it before designing models, preparing data, or packaging a submission, but should not modify it during routine project work. Reopen it only when the user explicitly requests a revision or when an organizer communication, replacement starter kit, or changed official rule materially invalidates it. The official competition page, organizer communications, Codabench configuration, and the current starter kit take precedence if they conflict with this document. Recheck time-sensitive operational details once before the final submission.
+This file is the project's current competition brief. Future agents should read it before designing models, preparing data, or packaging a submission. The official competition page, organizer communications, Codabench configuration, and the latest starter kit take precedence if they conflict with this document. The locally preserved starter kit predates the live test-time-adaptation interface described below and must not be treated as authoritative for that interface. Recheck time-sensitive operational details once before the final submission.
 
 ## 1. What the challenge is
 
@@ -22,7 +23,7 @@ For each target, the submitted code receives:
 
 1. attributes describing an AI **subject** (a fixed model/evaluation configuration),
 2. attributes describing an evaluation **item**, and
-3. optionally, up to five revealed item outcomes for that subject through the test-time adaptation mechanism.
+3. optionally, revealed outcomes from the same subject–benchmark pair under nested label budgets of `0`, `1`, `3`, `7`, `15`, and `31`.
 
 The code must return a calibrated probability that the target response is correct:
 
@@ -116,13 +117,14 @@ The `subject` dictionary has exactly these eight fields:
 | `reasoning_effort` | Reasoning-effort setting |
 | `subject_features_extra` | Other recorded run settings |
 
-The `item` dictionary has exactly these three fields:
+The `item` dictionary has exactly these four fields:
 
 | Field | Meaning |
 |---|---|
 | `item_content` | Task text presented to the subject |
 | `item_features` | Other item attributes |
 | `interactors` | Tools or agents involved in the interaction |
+| `benchmark_id` | Stable anonymous benchmark identifier shared by target items and acquired examples from the same benchmark |
 
 All runtime values are plain strings. The starter kit resolves an inconsistency on the competition webpage: blank or missing fields are normalized to the empty string `""`, not `None`.
 
@@ -146,23 +148,32 @@ It obtains a Brier score of `0.25` everywhere.
 ### Optional API: `labeling.py`
 
 ```python
-def acquisition_function(input: list[dict]) -> float:
-    """Score how useful it would be to reveal this candidate label."""
+def acquisition_function(
+    input: list[dict],
+    prediction: float | None = None,
+    labeled: list | None = None,
+    context: dict | None = None,
+) -> bool:
+    """Return True to reveal this candidate outcome, or False to skip it."""
     ...
 ```
 
 The test-time adaptation mechanism works as follows:
 
-1. The platform exposes subject/item attributes for candidate pairs.
-2. If `labeling.py` is present, it evaluates `acquisition_function(input)` for every candidate pair before prediction and reveals the true labels of the **five highest-scoring pairs per subject**.
-3. If `labeling.py` is absent, the platform instead reveals **five random labels per subject**.
-4. Revealed observations are passed into `predict()` as `labeled` entries of the form `[[subject, item], label]`.
-5. `label` is binary: `1` means correct and `0` means incorrect.
-6. At runtime `labeled` is empty when no labels are revealed. For compatibility with the documented signature and sample code, `predict()` should also tolerate `None`.
-7. The acquisition score must be a finite numeric value. It is a ranking score and has no documented probability/range constraint; higher means more desirable.
-8. If `labeling.py` is missing, crashes, times out, or returns a non-finite value, the run falls back to random label selection. An acquisition failure is not fatal to the submission.
+1. For each subject–benchmark pair with at least **80 distinct items**, items are split 50/50 into fixed acquisition and evaluation pools. All responses for an item remain together.
+2. Acquisition items are never scored. Evaluation outcomes are never revealed.
+3. Every submission is evaluated on the same evaluation items at budgets `0`, `1`, `3`, `7`, `15`, and `31` labels per pair.
+4. One ordered acquisition trajectory supplies nested label sets: evidence available at a smaller budget remains available at larger budgets.
+5. Acquisition candidates arrive one at a time in a fixed random order. The decision is irrevocable.
+6. For each candidate the platform supplies its `input`, the current `prediction` computed from previously acquired evidence, `labeled`, and `context`.
+7. Return `True` to reveal one recorded response or `False` to skip the candidate permanently. The outcome is hidden until a candidate is accepted.
+8. If `labeling.py` is absent, the platform selects labels randomly. Error/fallback behavior should be verified against the replacement starter kit before relying on it.
+9. Revealed observations are passed into `predict()` as `labeled` entries of the form `[[subject, item], label]`, where `label` is `1` for success and `0` otherwise.
+10. At budget `0`, `labeled` is empty. `predict()` should also tolerate `None` defensively.
 
-The optional acquisition strategy is itself evaluated indirectly by how useful its five chosen labels are for predicting the remaining responses.
+`context` contains the current pair's `subject_id`, `benchmark_id`, `labels_acquired`, `labels_remaining`, `max_labels` (31), and `items_remaining` (including the current candidate). `labels_remaining` means the unused allowance out of 31, not the distance to the next scoring budget.
+
+The acquisition policy is evaluated indirectly through its effect on predictions at all six budgets. Optimize the ordered prefix, especially the early budgets, rather than only the final set of 31 labels.
 
 ## 5. Runtime and dependency constraints
 
@@ -232,7 +243,7 @@ Do not assume that any publicly available benchmark may be added to the competit
 
 ## 7. Evaluation and feedback
 
-### Brier score
+### Brier score and Brier ALC
 
 Predictive performance is evaluated with the Brier score:
 
@@ -247,31 +258,39 @@ where `p_i` is the predicted probability and `y_i ∈ {0,1}` is the observed out
 - A constant prediction of `0.5` scores `0.25`.
 - The score rewards honest, calibrated probabilities; unjustified extreme probabilities are costly.
 
-The platform computes Brier scores separately for every represented **subject × benchmark** combination. During the submission period, feedback appears in Codabench's private **Detailed Results** panel:
+The platform computes Brier scores separately for every represented **subject × benchmark** pair at each label budget. It then computes a normalized area under the learning curve on the log-budget axis:
+
+\[
+\operatorname{Brier\ ALC}
+= 0.1B_0 + 0.2B_1 + 0.2B_3 + 0.2B_7 + 0.2B_{15} + 0.1B_{31}
+\]
+
+where `B_n` is the pair's Brier score with `n` acquired labels. The budgets map to equally spaced positions under `x = log2(n + 1)`; trapezoidal integration gives the endpoint weights `0.1` and the interior weights `0.2`.
+
+Pair-level Brier ALC scores are averaged **equally across subject–benchmark pairs**, regardless of their response counts. Training and local validation should mirror this pair weighting rather than allowing large benchmarks to dominate.
+
+During development, private formative feedback appears in Codabench under **Logs → Scoring output**:
 
 - rows: stable numeric subject aliases such as `subject_001`,
 - columns: benchmark IDs,
-- cells: mean Brier score for sampled responses in that subject/benchmark pair.
+- cells/tables: Brier scores and ECE by budget plus pair-level Brier ALC summaries.
 
 There is no public leaderboard. Two additional fields are diagnostic rather than replacements for the primary Brier score:
 
-- **Calibration ECE:** count-weighted mean absolute gap between mean probability and observed positive rate in ten fixed bins: `[0, 0.1)`, ..., `[0.9, 1]`. Lower is better.
-- **Number of Items:** number of scored response rows; repeated outcomes for one item count separately.
+- **Calibration ECE:** count-weighted mean absolute gap between mean probability and observed positive rate in ten fixed bins: `[0, 0.1)`, ..., `[0.9, 1]`. Summary ECE uses the ALC budget weights. Lower is better, but ECE is diagnostic rather than the primary score.
+- **Number of Unique Subject-Item Pairs:** fixed across budgets for the selected pair. Repeated outcomes share a prediction but all recorded responses contribute to Brier and ECE.
 
 ### Formative evaluation
 
-- Each formative submission selects complete **benchmark × subject groups** under a budget of up to **1,000 distinct predictions**. Selection prefers benchmarks and subjects represented less often, with random tie-breaking.
-- Every selected group includes all its available items and outcomes. A group that exceeds the remaining budget is skipped, so a run may make fewer than 1,000 distinct prediction calls. There is no fixed number of subjects per benchmark.
-- Whenever a group is selected, all stored response rows for that group in the evaluation snapshot are scored; there is no within-group item resampling. Repeated identical inputs share a prediction but every outcome is scored.
-- The draw is seeded by the submission identifier and is reproducible for that archived submission.
+- Each formative submission uses a newly sampled hidden-test subset capped at **1,000 unique subject–item pairs across the acquisition and evaluation pools**.
+- All six label budgets within a submission use the same fixed evaluation responses.
+- Acquisition/evaluation splits are fixed across submissions and budgets for eligible subject–benchmark pairs.
 - Different submissions receive different draws.
-- Subjects are visited in a random per-submission order.
 - Teams cannot select which subjects are evaluated.
-- A numeric subject alias denotes the same subject across submissions, allowing evidence about that alias to accumulate.
-- Anonymous benchmark IDs are also stable across submissions and evaluation-snapshot updates; adding/removing subjects or benchmarks does not renumber existing aliases.
-- Only the submitting team sees its formative matrix until the competition event.
+- Anonymous subject and benchmark IDs are randomly assigned once and permanent across submissions and evaluation snapshots. Matching IDs identify the same hidden subject or benchmark.
+- Only the submitting team and organizers see formative feedback. Aggregate leaderboard visibility is announced separately.
 
-Compare matching subject × benchmark IDs within the same evaluation snapshot. Scores may still change because the revealed labels or predictor randomness change, and coverage may change as different groups are selected. Older evaluations without anonymous benchmark IDs may show subject-only tables pooled across benchmarks.
+Compare matching subject × benchmark IDs and budgets when diagnosing changes. Scores may still change because the hidden subset is resampled per submission, the acquired evidence changes, or the predictor/acquisition policy is stochastic.
 
 The organizers state that fresh draws are designed so repeated uploads cannot be used to reconstruct hidden labels or subject identities. Attempting to do so is prohibited regardless of whether a technique appears technically possible.
 
@@ -279,26 +298,27 @@ The organizers state that fresh draws are designed so repeated uploads cannot be
 
 - The summative subset is separate from formative feedback.
 - Every team is evaluated on the same summative subset.
-- It is withheld from iterative feedback and used in the final evaluation.
+- Automatic summative performance is Brier ALC, combined with manual review of the codebase and technical report.
+- Organizers will review and rerun the released method to assess reproducibility, allowing expected variation from sampling, randomized algorithms, and API outputs.
 
 ## 8. What determines finalists and awards
 
 There is **not a published single-score rule that alone determines the winner**.
 
-Five finalist teams will be invited to present at the competition event. Published finalist-selection criteria include, but are not limited to:
+The planned session includes five oral presentations totaling 60 minutes, followed by a 60-minute poster session. All teams may submit work for oral or poster consideration. Oral selection uses the final summative evaluation and considers:
 
 1. predictive performance on the common summative set,
 2. scientific rigor of the method and experiments,
 3. contributions to data curation and the competition community, and
 4. clarity of the technical report.
 
-For award consideration, a submission must be **fully reproducible**. Teams must:
+For presentation consideration, teams must submit the technical report and release the code used to develop and run the submission, plus any training data that differ from `measurement-db`. The report must link those materials and include rerun instructions. Teams must:
 
 - disclose all training data,
 - disclose algorithmic details, and
 - submit a technical report documenting the complete system design and experiments.
 
-Technical reports will be submitted through OpenReview; the competition page says the portal will be announced. Therefore, optimizing Brier score is necessary for competitive predictive performance but is not by itself sufficient for finalist selection or awards.
+Technical reports and links to released materials are due through the published OpenReview portal by the competition deadline. Therefore, optimizing Brier ALC is necessary for competitive predictive performance but is not by itself sufficient for oral selection.
 
 The supplied Data Bank curation guide also mentions a **Data Curator Award**. Curators whose contributions meet program requirements may be eligible. It also says co-authorship on resulting papers depends on the quality, difficulty, and substantive nature of reviewed and merged curations plus contribution to the paper; curation count alone does not determine authorship.
 
@@ -306,14 +326,14 @@ The supplied Data Bank curation guide also mentions a **Data Curator Award**. Cu
 
 Prohibited during the competition:
 
-- sharing code between teams,
-- sharing predictions between teams,
-- sharing held-out probes between teams,
 - attempting to identify or target benchmarks assigned to the private test pool,
 - attempting to recover hidden labels,
 - attempting to recover hidden subject identities,
 - attempting to choose or select the test subjects,
+- extracting or sharing private test data or private formative feedback,
 - using web search, browsing, or other unapproved internet-enabled tools during scoring.
+
+The current conduct policy **encourages discussion of methods and sharing of code and permitted training data across teams**, provided shared contributions are acknowledged in the technical report. This replaces the earlier blanket code-sharing prohibition.
 
 Required or expected disclosure:
 
@@ -395,21 +415,33 @@ Useful curation sources:
 - Measurement DB GitHub: <https://github.com/aims-foundations/measurement-db>
 - Measurement DB Hugging Face: <https://huggingface.co/datasets/aims-foundations/measurement-db>
 
-## 12. Baseline described by the organizers
+## 12. Public organizer baselines and Discord-backed strategy
 
-The published baseline is conceptual rather than a fully specified recipe. It:
+The official [`paiec_baseline`](https://github.com/aims-foundations/paiec_baseline) repository currently provides three reference families:
 
-- combines subject and item descriptions with any labels revealed for that subject,
-- retrieves related evidence from a bundled offline corpus,
-- iteratively revises a probability estimate for at most ten retrieval steps,
-- returns a revealed outcome directly if the exact target is among the labels,
-- clips non-revealed probabilities away from exact 0 and 1,
-- caches predictions by subject/item pair,
-- precomputes uncached pairs with a worker pool,
-- shortens retrieval when near the time budget, and
-- falls back to the subject's revealed-label base rate.
+- **Empirical mean:** predicts `0.5` at budget 0 and then uses the acquired outcome mean for the matching subject–benchmark pair.
+- **Bayesian Linguistic Evaluator (BLE):** an LLM retrieves public evidence, revises a probability, and uses an uncertainty-oriented acquisition rule.
+- **Empirical mean + BLE acquisition:** BLE selects labels while evaluation predictions use the pair-level empirical mean.
 
-Its optional acquisition heuristic favors representative, typical-length items. The organizers do **not** specify its retrieval prompts/tools in full, belief initialization/update rules, stopping threshold, acquisition formula, or clipping epsilon. Treat it as design inspiration, not as a reproducible official benchmark to beat.
+The repository warns that uncertainty sampling may produce an unrepresentative acquired sample. Reproduce these implementations from the current baseline repository instead of the older conceptual description previously recorded here.
+
+The native Discord review (preserved in a local, non-published evidence archive) adds several technically relevant—but not competition-submission—signals:
+
+- constrained joint maximum likelihood (CJMLE) may suit wide response matrices with few subjects and many items;
+- CAIMIRA-style multidimensional IRT bridges Rasch/2PL and content-aware logistic factor models;
+- an LLM-judge ensemble for pairwise item difficulty exhibited correlated errors and lower-than-expected majority accuracy;
+- organizer Sang Truong emphasized conditioning item difficulty on the test-taker population and suggested calibrated Rasch ranks/difficulties as anchors; and
+- a separate evaluation audit reported keyword leakage, embedding/stance confounding, and low agreement among independent LLM judges.
+
+The strongest project hypothesis is therefore:
+
+1. a constrained hierarchical response model with pair-equal training weights;
+2. CAIMIRA-style content-aware item difficulty/relevance plus subject metadata;
+3. leave-one-benchmark-out calibration and ablations;
+4. a regularized per-pair posterior logit offset as labels arrive; and
+5. a selection-aware, prefix-optimized acquisition policy tuned directly for Brier ALC at `0/1/3/7/15/31`.
+
+Use LLM/BLE estimates as an optional calibrated ensemble feature, not as ground truth or the sole forecaster.
 
 ## 13. Project implementation checklist
 
@@ -425,11 +457,14 @@ Before modeling:
 During development:
 
 - [ ] Establish constant and simple statistical baselines before complex models.
-- [ ] Validate probabilities globally and per subject × benchmark cell.
-- [ ] Evaluate calibration as well as discrimination because the metric is Brier score.
+- [ ] Validate probabilities globally, by budget, and per subject × benchmark pair.
+- [ ] Evaluate calibration as well as discrimination because the primary metric is pair-equal Brier ALC.
 - [ ] Simulate benchmark-level cold start; do not leak items from the same held-out benchmark across train/validation.
-- [ ] Evaluate both no-label (`labeled == []` or compatibility `None`) and five-label adaptation paths.
-- [ ] Compare a learned acquisition function against the platform's five-random-label fallback.
+- [ ] Evaluate the exact nested budgets `0/1/3/7/15/31` on the same held-out evaluation items.
+- [ ] Compare a learned streaming Boolean acquisition policy against random selection at every budget.
+- [ ] Weight subject–benchmark pairs equally when reproducing the official aggregate.
+- [ ] Verify that every acquisition trajectory can still fill the 31-label budget as `items_remaining` shrinks.
+- [ ] Replace or reconcile the locally preserved starter kit before packaging; its numeric top-five acquisition interface is stale.
 - [ ] Handle empty strings, compatibility `None`, unseen categories, malformed free-form feature strings, and very long item text safely.
 - [ ] Ensure deterministic, bounded runtime and a robust fallback prediction.
 - [ ] Track every data, model, prompt, and software dependency for reproducibility.
@@ -440,6 +475,8 @@ Before submission:
 - [ ] Load fitted state at import; do not expect a training callback.
 - [ ] Guarantee every call returns a finite numeric value convertible to a native `float` in `[0, 1]`; explicitly return `float(...)` for portability.
 - [ ] Test empty and populated `labeled` inputs.
+- [ ] Test the four-field item schema, including stable anonymous `benchmark_id`.
+- [ ] Test `acquisition_function(input, prediction, labeled, context) -> bool` and every documented context counter.
 - [ ] Test offline/no-network execution unless using an explicitly approved API.
 - [ ] Run `check_submission_zip.py` and `run_smoke_test.py` from the current starter kit.
 - [ ] Verify dependency/model packaging against current size, repository, and `trust_remote_code` rules.
@@ -454,23 +491,25 @@ Do not invent answers to these. Resolve them from the current Codabench configur
 - Formal starter-kit version identifier, container image, Python version, and pinned preinstalled dependency versions. The supplied ZIP contains no explicit version file.
 - Exact per-call timeout corresponding to failure code `41`.
 - Exact supported hosted inference APIs, credential injection mechanism, rate limits, and network allowlist.
-- Server-side acquisition-score tie-breaking behavior.
-- Exact aggregation, ranking, or tie-breaking rule across subject × benchmark Brier cells. The page defines cell scores but does not publish a single scalar finalist formula.
+- Exact behavior when `acquisition_function()` raises, times out, or returns a non-Boolean value under the replacement streaming interface.
+- Exact aggregate-leaderboard visibility and any tie-breaking rule for equal Brier ALC scores.
 - Submission-count/rate limits, if any.
-- The final technical-report template, page limit, OpenReview portal, and deadline.
-- Competition-event date/location and prize details.
+- The final technical-report template and page limit.
+- Prize details.
 - Exact Data Curator Award thresholds and judging process.
 
 ## 15. Source and update policy
 
 This reference consolidates:
 
-1. the official AIMS competition page, checked 14 September 2026;
+1. the official AIMS competition page, checked 17 September 2026;
 2. the official public Measurement Data Bank dataset card;
 3. the user-supplied “Building an AI Measurement Data Bank” guide dated 5 September 2026;
 4. the user-supplied AIMS competition-page capture; and
-5. the user-supplied Benchmark Inventory Curation Procedure; and
-6. the supplied starter kit, extracted locally at `starting_kit/` and inspected on 14 September 2026.
+5. the user-supplied Benchmark Inventory Curation Procedure;
+6. the supplied starter kit, extracted locally at `starting_kit/` and inspected on 14 September 2026;
+7. the official public `aims-foundations/paiec_baseline` repository, checked 17 September 2026; and
+8. the local, non-published native Discord evidence archive and generated audit, captured 17 September 2026.
 
 When new materials arrive, update this file and add a dated note below. Prefer sources in this order:
 
@@ -483,6 +522,7 @@ When new materials arrive, update this file and add a dated note below. Prefer s
 
 ### Change log
 
+- **2026-09-17:** Reopened the frozen brief at the user's request. Updated the deadline to 30 October, added `benchmark_id`, replaced numeric top-five acquisition with the streaming Boolean interface, documented the fixed 50/50 pools and nested `0/1/3/7/15/31` budgets, replaced single-budget Brier framing with pair-equal Brier ALC, corrected the cross-team sharing policy, added the public baseline repository, and incorporated evidence-backed CJMLE/CAIMIRA and LLM-judge caveats from the native Discord review.
 - **2026-09-15:** Reference frozen. Routine updates are no longer expected; amendments require an explicit request or a material official rule change.
 - **2026-09-15:** Downloaded and verified the gated Measurement Data Bank snapshot at commit `2338e6afea4dd6336e42b7b7bf3f7858398f4e15` (about 1.1 GB, 32 repository files) into `data/measurement-db/`.
 - **2026-09-14:** Inspected and smoke-tested the supplied starter kit. Resolved missing values as empty strings; documented distinct-input prediction reuse, complete-group formative sampling, ECE diagnostics, worker isolation/concurrency, `prediction_config.json`, validation rules, and nonfatal adaptive-labeling fallback.
