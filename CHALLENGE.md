@@ -11,9 +11,10 @@
 > **Status:** **UPDATED live-rule reference**
 > **Updated:** 17 September 2026
 > **Official competition page verified:** 17 September 2026
-> **Supplied starter kit and dataset snapshot verified:** 15 September 2026
+> **Starter kit verified:** 21 September 2026
+> **Dataset snapshot verified:** 15 September 2026
 
-This file is the project's current competition brief. Future agents should read it before designing models, preparing data, or packaging a submission. The official competition page, organizer communications, Codabench configuration, and the latest starter kit take precedence if they conflict with this document. The locally preserved starter kit predates the live test-time-adaptation interface described below and must not be treated as authoritative for that interface. Recheck time-sensitive operational details once before the final submission.
+This file is the project's current competition brief. Future agents should read it before designing models, preparing data, or packaging a submission. The official competition page, organizer communications, Codabench configuration, and the latest starter kit take precedence if they conflict with this document. The current locally preserved starter kit implements the streaming test-time-adaptation interface described below. Recheck time-sensitive operational details once before the final submission.
 
 ## 1. What the challenge is
 
@@ -447,7 +448,7 @@ Use LLM/BLE estimates as an optional calibrated ensemble feature, not as ground 
 
 Before modeling:
 
-- [x] Obtain and preserve the current starter kit. The supplied archive is `starting_kit.zip` with SHA-256 `ab5086ac7f3cdc4003b3be8e14609d68e9065497176ae5e93e095ac7ea1b609e`; it is extracted in `starting_kit/`.
+- [x] Obtain and preserve the current starter kit. The archive is `vendor/starting_kit.zip` with SHA-256 `a870970a7b9e82385929db37435aac29e3f0ee648cce7df143787b88ac4770f6`; it is extracted in `vendor/starting_kit/`.
 - [x] Obtain the gated public training release. Local snapshot: `data/measurement-db/`; pinned revision: `2338e6afea4dd6336e42b7b7bf3f7858398f4e15`; downloaded 15 September 2026. The revision is also recorded in `data/measurement-db.REVISION`.
 - [ ] Record all external and derived training sources for later disclosure.
 - [x] Inspect the starter-kit runtime schema, identifier behavior, missing-value representation, and repeat handling.
@@ -464,7 +465,7 @@ During development:
 - [ ] Compare a learned streaming Boolean acquisition policy against random selection at every budget.
 - [ ] Weight subject–benchmark pairs equally when reproducing the official aggregate.
 - [ ] Verify that every acquisition trajectory can still fill the 31-label budget as `items_remaining` shrinks.
-- [ ] Replace or reconcile the locally preserved starter kit before packaging; its numeric top-five acquisition interface is stale.
+- [x] Reconcile the locally preserved starter kit with the streaming Boolean acquisition interface.
 - [ ] Handle empty strings, compatibility `None`, unseen categories, malformed free-form feature strings, and very long item text safely.
 - [ ] Ensure deterministic, bounded runtime and a robust fallback prediction.
 - [ ] Track every data, model, prompt, and software dependency for reproducibility.
@@ -507,7 +508,7 @@ This reference consolidates:
 3. the user-supplied “Building an AI Measurement Data Bank” guide dated 5 September 2026;
 4. the user-supplied AIMS competition-page capture; and
 5. the user-supplied Benchmark Inventory Curation Procedure;
-6. the supplied starter kit, extracted locally at `starting_kit/` and inspected on 14 September 2026;
+6. the current starter kit, extracted locally at `vendor/starting_kit/` and inspected on 21 September 2026;
 7. the official public `aims-foundations/paiec_baseline` repository, checked 17 September 2026; and
 8. the local, non-published native Discord evidence archive and generated audit, captured 17 September 2026.
 

@@ -151,8 +151,15 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv-modeling/
 .hf/
 data/measurement-db/
+data/measurement-db-current/
+vendor/paiec_baseline/
+artifacts/tmp/
+artifacts/results/
+artifacts/cache/
+artifacts/models/
 env/
 venv/
 ENV/
@@ -218,3 +225,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Third-party Discord content (other people's messages) - keep local only
+docs/reports/discord_export.txt
+docs/reports/discord_insights.generated.md
+docs/reports/competition_discord_strategy.md
+
+# Scratch renders
+tmp/
+scripts/generate_discord_insights.py
+tests/test_generate_discord_insights.py
